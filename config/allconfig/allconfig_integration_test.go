@@ -421,3 +421,39 @@ func TestLegacyEmbeddedRenderHookEnablement(t *testing.T) {
 	b, _ = hugolib.TestE(t, f)
 	b.AssertLogContains("ERROR deprecated")
 }
+
+// See issue 15725.
+func TestUnknownLanguageConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	files := `
+-- hugo.toml --
+disableKinds = ["rss", "sitemap", "taxonomy", "term"]
+[languages.en]
+weight = 1
+title = "English"
+label = "English"
+locale = "en-US"
+contentDir = "content/en"
+copyright = "c"
+titel = "typo"
+uglyURLs = true
+[languages.en.foo]
+a = 1
+[languages.de]
+weight = 2
+disabled = true
+languageName = "Deutsch"
+-- layouts/home.html --
+Home.
+`
+
+	b := hugolib.Test(t, files, hugolib.TestOptWarn())
+
+	b.AssertLogContains(
+		`WARN  Skip unknown config key "titel"`,
+		`WARN  Skip unknown config key "foo"`,
+		`! "weight"`, `! "title"`, `! "label"`, `! "locale"`, `! "contentdir"`,
+		`! "copyright"`, `! "uglyurls"`, `! "disabled"`, `! "languagename"`,
+	)
+}

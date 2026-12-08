@@ -58,6 +58,7 @@ import (
 	"github.com/gohugoio/hugo/resources/kinds"
 	"github.com/gohugoio/hugo/resources/page"
 	"github.com/gohugoio/hugo/resources/page/pagemeta"
+	"github.com/mitchellh/mapstructure"
 	"github.com/spf13/afero"
 )
 
@@ -1091,6 +1092,7 @@ func fromLoadConfigResult(fs afero.Fs, logger loggers.Logger, res config.LoadCon
 					hmaps.MergeStrategyKey: hmaps.ParamsMergeStrategyDeep,
 				}
 			}
+			warnUnknownLanguageKeys(logger, x)
 			for kk, vv := range x {
 				if kk == "_merge" {
 					continue
@@ -1192,6 +1194,49 @@ func fromLoadConfigResult(fs afero.Fs, logger loggers.Logger, res config.LoadCon
 	}
 
 	return cm, nil
+}
+
+// warnUnknownLanguageKeys warns about non-map keys in a language config that
+// Hugo does not know. Map values are checked in decodeConfigFromParams.
+func warnUnknownLanguageKeys(logger loggers.Logger, m hmaps.Params) {
+	candidates := make(map[string]any)
+	for k, v := range m {
+		if _, ok := v.(hmaps.Params); ok || k == hmaps.MergeStrategyKey {
+			continue
+		}
+		if _, ok := allDecoderSetups[k]; ok {
+			continue
+		}
+		candidates[k] = v
+	}
+	if len(candidates) == 0 {
+		return
+	}
+
+	unused := func(target any) []string {
+		var md mapstructure.Metadata
+		dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+			Metadata:         &md,
+			Result:           target,
+			WeaklyTypedInput: true,
+		})
+		if err != nil {
+			panic(err)
+		}
+		// Type errors are reported when the config is decoded for real.
+		_ = dec.Decode(candidates)
+		return md.Unused
+	}
+
+	unusedInLang := unused(&langs.LanguageConfig{})
+	unknown := unused(&RootConfig{})
+	unknown = slices.DeleteFunc(unknown, func(k string) bool {
+		return !slices.Contains(unusedInLang, k)
+	})
+	sort.Strings(unknown)
+	for _, k := range unknown {
+		logger.Warnf("Skip unknown config key %q", k)
+	}
 }
 
 func decodeConfigFromParams(fs afero.Fs, logger loggers.Logger, bcfg config.BaseConfig, p config.Provider, target *Config, keys []string) error {
